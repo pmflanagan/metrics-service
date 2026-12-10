@@ -214,8 +214,11 @@ def test_custom_report_filter_with_injected_dates():
     now = timezone.now()
     start = now - timedelta(days=30)
 
+    from apps.dashboard_reports.read_scope import ReadScope, ReadScopeKind
+
     filter_backend = CustomReportFilter()
     mock_request = MagicMock()
+    mock_request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
     mock_request.query_params.getlist.return_value = []
 
     mock_view = MagicMock()
@@ -231,9 +234,11 @@ def test_custom_report_filter_with_injected_dates():
 def test_custom_report_filter_without_injected_dates():
     from apps.dashboard_reports.filters import CustomReportFilter
     from apps.dashboard_reports.models import JobData
+    from apps.dashboard_reports.read_scope import ReadScope, ReadScopeKind
 
     filter_backend = CustomReportFilter()
     mock_request = MagicMock()
+    mock_request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
 
     def getlist_side_effect(key):
         return []

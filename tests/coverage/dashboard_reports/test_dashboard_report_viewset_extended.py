@@ -267,6 +267,7 @@ def test_filter_raw_jobdata_queryset_skips_ordering():
     non-ordering backend and returns whatever that backend produces.
     """
     from apps.dashboard_reports.filters import CustomReportFilter
+    from apps.dashboard_reports.read_scope import ReadScope, ReadScopeKind
     from apps.dashboard_reports.viewsets.dashboard_report import AliasedOrderingFilter, DashboardReportViewSet
 
     vs = DashboardReportViewSet()
@@ -278,7 +279,12 @@ def test_filter_raw_jobdata_queryset_skips_ordering():
 
     original_qs = MagicMock(name="original_qs")
 
-    with patch.object(CustomReportFilter, "filter_queryset", return_value=sentinel_qs) as mock_filter:
+    # A global scope is a passthrough, so the assertion below checks the filter
+    # loop itself; the read scope is covered by the read-scope integration tests.
+    with (
+        patch.object(DashboardReportViewSet, "_read_scope", return_value=ReadScope(ReadScopeKind.GLOBAL)),
+        patch.object(CustomReportFilter, "filter_queryset", return_value=sentinel_qs) as mock_filter,
+    ):
         result = vs._filter_raw_jobdata_queryset(original_qs)
 
     mock_filter.assert_called_once_with(vs.request, original_qs, vs)

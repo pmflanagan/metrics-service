@@ -27,6 +27,7 @@ from apps.dashboard_reports.awx_queries import (
 )
 from apps.dashboard_reports.filters import FieldSelection, _bool_param, _search_terms, get_field_selections
 from apps.dashboard_reports.models import JobData, JobLabel, JobStatusChoices, SubscriptionCost, TemplateMetadata
+from apps.dashboard_reports.read_scope import ReadScope, ReadScopeKind
 from apps.dashboard_reports.viewsets.dashboard_report import DashboardReportViewSet
 
 FIELDS = ["organization", "template", "label", "project"]
@@ -575,6 +576,7 @@ class TestSelectionHelpers:
 
     def test_search_resolution(self):
         request = APIRequestFactory().get("/", {"search_label": "prod", "label": "7", "excluded_search_label": "x"})
+        request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
         resolved = {("label", ("prod",)): {100, 101}, ("label", ("x",)): {101}}
 
         with (
@@ -591,6 +593,7 @@ class TestSelectionHelpers:
 
     def test_selections_are_cached_on_the_request(self):
         request = APIRequestFactory().get("/", {"search_template": "prod"})
+        request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
 
         with (
             patch("apps.dashboard_reports.filters.fetch_ids_matching_search", return_value={1}) as fetch,

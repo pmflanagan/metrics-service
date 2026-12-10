@@ -7,6 +7,7 @@ from django.http import QueryDict
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
+from apps.dashboard_reports.read_scope import ReadScope, ReadScopeKind
 from apps.dashboard_reports.viewsets import DashboardReportViewSet
 from apps.dashboard_reports.viewsets.dashboard_report import parse_period_param
 from tests.unit.dashboard_reports.conftest import DummyView
@@ -525,9 +526,12 @@ class TestDashboardReportViewSet:
         mock_jobdata.all.return_value = mock_qs
         mock_qs.values.return_value.filter.return_value = mock_qs
         mock_qs.annotate.return_value.values.return_value.order_by.return_value = mock_qs
-        # Use MagicMock for request with QueryDict for query_params
+        # Use MagicMock for request with QueryDict for query_params. Pin a global read
+        # scope: the default MagicMock user cannot be RBAC-evaluated, and the scope is
+        # irrelevant to the mocked queryset chain asserted here.
         mock_request = MagicMock()
         mock_request.query_params = QueryDict()
+        mock_request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
         viewset.request = mock_request
 
         viewset.kwargs = {
@@ -626,10 +630,12 @@ class TestDashboardReportViewSet:
             "/", {"period": "last_7_days", "tz": "UTC", "start": dt_start.isoformat(), "end": dt_end.isoformat()}
         )
 
-        # Use MagicMock to wrap request since query_params is a read-only property
+        # Use MagicMock to wrap request since query_params is a read-only property.
+        # Pin a global read scope: the default MagicMock user cannot be RBAC-evaluated.
         mock_request = MagicMock()
         mock_request.GET = request.GET
         mock_request.query_params = request.GET
+        mock_request._read_scope = ReadScope(ReadScopeKind.GLOBAL)
         test_viewset.request = mock_request
         response = test_viewset.details(mock_request, start_date=dt_start, end_date=dt_end)
         assert isinstance(response, Response)

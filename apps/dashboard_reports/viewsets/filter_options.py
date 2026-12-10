@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from apps.dashboard_reports.models import JobData
+from apps.dashboard_reports.read_scope import ReadScopeKind, allowed_organization_ids_for_request, request_read_scope
 from apps.dashboard_reports.serializers import (
     FilterOptionWithIdSerializer,
 )
@@ -69,19 +70,30 @@ class FilterOptionsViewSet(GenericViewSet):
         count so that next/previous links are built correctly without slicing an in-memory list.
         """
         try:
-            db_connection = get_db_connection("awx")
-            page_size = self.paginator.get_page_size(request)
-            try:
-                page_num = int(request.query_params.get(self.paginator.page_query_param, 1))
-            except (ValueError, TypeError):
-                page_num = 1
-            offset = (page_num - 1) * (page_size or 0)
-            items, total = self.awx_query_function(
-                db_connection=db_connection,
-                search_str=FilterOptionsViewSet.search(request),
-                limit=page_size,
-                offset=offset,
-            )
+            scope = request_read_scope(request)
+            if scope.kind is ReadScopeKind.NONE:
+                # No authorized organizations: serve an empty page without touching the AWX database.
+                items: list[dict[str, Any]] = []
+                total = 0
+            else:
+                db_connection = get_db_connection("awx")
+                page_size = self.paginator.get_page_size(request)
+                try:
+                    page_num = int(request.query_params.get(self.paginator.page_query_param, 1))
+                except (ValueError, TypeError):
+                    page_num = 1
+                offset = (page_num - 1) * (page_size or 0)
+                scope_kwargs: dict[str, Any] = {}
+                allowed_ids = allowed_organization_ids_for_request(request, db_connection)
+                if allowed_ids is not None:
+                    scope_kwargs["allowed_organization_ids"] = allowed_ids
+                items, total = self.awx_query_function(
+                    db_connection=db_connection,
+                    search_str=FilterOptionsViewSet.search(request),
+                    limit=page_size,
+                    offset=offset,
+                    **scope_kwargs,
+                )
             # Initialise paginator state (count, page, request) using a zero-cost range so
             # that get_paginated_response can build correct next/previous links and the count
             # field — without slicing the full result set in Python.
@@ -106,10 +118,16 @@ class FilterOptionsViewSet(GenericViewSet):
         if pk <= 0:
             error_response = build_error_response(self.not_found_msg(pk), status_code=404)
             return Response(error_response, status=status.HTTP_404_NOT_FOUND)
-
         try:
+            if request_read_scope(request).kind is ReadScopeKind.NONE:
+                # No authorized organizations: nothing is visible, without touching the AWX database.
+                return self.retrieve_response([], error_msg=self.not_found_msg(pk))
             db_connection = get_db_connection("awx")
-            data, _ = self.awx_query_function(db_connection=db_connection, pk=pk)
+            scope_kwargs: dict[str, Any] = {}
+            allowed_ids = allowed_organization_ids_for_request(request, db_connection)
+            if allowed_ids is not None:
+                scope_kwargs["allowed_organization_ids"] = allowed_ids
+            data, _ = self.awx_query_function(db_connection=db_connection, pk=pk, **scope_kwargs)
             return self.retrieve_response(data, error_msg=self.not_found_msg(pk))
         except Exception:
             logger.exception(self.retrieve_error_msg)

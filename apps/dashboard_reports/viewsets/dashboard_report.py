@@ -43,6 +43,7 @@ from apps.dashboard_reports.filters import (
     validate_custom_period_dates,
 )
 from apps.dashboard_reports.models import JobData, JobHostSummary, JobLabel, JobStatusChoices, SubscriptionCost
+from apps.dashboard_reports.read_scope import ReadScope, apply_read_scope, resolve_read_scope
 from apps.dashboard_reports.serializers import (
     ReportDetailSerializer,
     ReportQuerySerializer,
@@ -580,6 +581,25 @@ class DashboardReportViewSet(ReadOnlyModelViewSet):
             return SubscriptionCost.get_or_default()
         return SubscriptionCost.get()
 
+    def _read_scope(self) -> ReadScope:
+        """
+        Resolve the read scope for the current user, once per request.
+
+        The scope depends only on the authenticated user (default-deny otherwise), never on the
+        report's request filters, and is cached on the request so every part of the pipeline
+        (report, details, CSV exports, chart data, subscriptions denominator) applies the same
+        scope. View stubs without a request/user get the default-deny scope.
+        """
+        request = getattr(self, "request", None)
+        if request is None:
+            return ReadScope()
+        cached = getattr(request, "_read_scope", None)
+        if isinstance(cached, ReadScope):
+            return cached
+        scope = resolve_read_scope(getattr(request, "user", None))
+        request._read_scope = scope
+        return scope
+
     def _build_aggregated_queryset(self, base_qs: QuerySet[JobData]) -> QuerySet:
         """
         Applies grouping, cost, and time annotations to a pre-filtered JobData queryset.
@@ -592,7 +612,9 @@ class DashboardReportViewSet(ReadOnlyModelViewSet):
         start_date = self.kwargs.get("start_date")
         end_date = self.kwargs.get("end_date")
 
-        aap_subscription_per_second = subscription_cost.per_second_subscription_cost(start_date, end_date)
+        aap_subscription_per_second = subscription_cost.per_second_subscription_cost(
+            start_date, end_date, scope=self._read_scope()
+        )
         enable_template_creation_time = subscription_cost.include_template_creation_time_in_costs
 
         coalesced_manual_minutes = Coalesce(F("time_taken_manually_execute_minutes"), Value(0))
@@ -790,7 +812,13 @@ class DashboardReportViewSet(ReadOnlyModelViewSet):
         return start_date, end_date, kind
 
     def _filter_raw_jobdata_queryset(self, queryset: QuerySet[JobData]) -> QuerySet[JobData]:
-        """Apply all filter backends except OrderingFilter to the raw JobDataQuerySet."""
+        """Apply the read scope, then all filter backends except OrderingFilter, to the raw JobDataQuerySet.
+
+        The scope is applied first so every selection/aggregation built on this queryset
+        (report, details, CSV exports, chart data) inherits it; it is independent of the
+        report's request filters.
+        """
+        queryset = apply_read_scope(queryset, self._read_scope())
         for backend in self.filter_backends:
             if backend is AliasedOrderingFilter:
                 continue
